@@ -1,4 +1,4 @@
-name: iDroid WiFi APK
+name: iDroid v0.5 WiFi APK
 on:
   push:
     branches: [main]
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Extract source
         run: |
-          unzip -o iDroid-WiFi-Test-source.zip -d source
+          unzip -o iDroid-v0.5-WiFi-Test-source.zip -d source
           chmod +x source/scripts/*.sh
       - uses: android-actions/setup-android@v3
         with:
@@ -64,6 +64,6 @@ jobs:
           if grep '^build-apk.sh: no' apk.log | grep -v '^build-apk.sh: no build/guest-audio:'; then exit 1; fi
       - uses: actions/upload-artifact@v7
         with:
-          name: iDroid-WiFi-Test
+          name: iDroid-v0.5-WiFi-Test
           path: source/build/apk/idroid.apk
           if-no-files-found: error
