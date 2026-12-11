@@ -29,39 +29,52 @@ jobs:
         with:
           go-version-file: source/tools/fwprep/go.mod
           cache-dependency-path: source/tools/fwprep/go.sum
-      - name: GPU sources
+      - name: GPU headers
         working-directory: source
-        run: |
-          scripts/gpu-sources.sh
-          cd work/src/reims-vgpu
-          rustup toolchain install
-          rustup target add aarch64-linux-android
-      - name: Native components
+        run: scripts/gpu-sources.sh
+      - name: Build modified kernel
         working-directory: source
+        run: scripts/build.sh
+      - name: Download official v0.5 APK
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          scripts/build.sh
-          scripts/build-camera.sh
-          # Audio is optional for this Wi-Fi test; the runner lacks the iOS HAL header.
-          if [ -f "$(xcrun --sdk iphoneos --show-sdk-path)/System/Library/Frameworks/CoreAudio.framework/Headers/AudioServerPlugIn.h" ]; then
-            scripts/build-audio.sh
-          else
-            echo '::warning::Audio driver omitted: iOS SDK lacks AudioServerPlugIn.h'
-          fi
-          scripts/build-installer.sh
-          scripts/build-dns.sh
-          JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh lib bundle host
-      - name: GPU driver
+          mkdir -p official
+          gh release download v0.5 --repo tiann/iDroid --pattern '*.apk' --dir official
+          ls -l official
+      - name: Build Android app and reuse official native assets
         working-directory: source
+        env:
+          VERSION_NAME: 0.5-wifi-test
+          VERSION_CODE: 500
         run: |
-          brew install meson bison flex glslang
-          python3 -m pip install --user --break-system-packages mako packaging pyyaml
-          PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH" scripts/build-gpu.sh driver
-      - name: APK
-        working-directory: source
-        run: |
-          set -o pipefail
+          set -euo pipefail
           scripts/build-apk.sh | tee apk.log
-          if grep '^build-apk.sh: no' apk.log | grep -v '^build-apk.sh: no build/guest-audio:'; then exit 1; fi
+          python3 - <<'PY'
+          import glob, zipfile
+          from pathlib import Path
+          files = glob.glob('../official/*.apk')
+          assert len(files) == 1, files
+          with zipfile.ZipFile(files[0]) as original, zipfile.ZipFile('build/apk/base.apk') as modified:
+              names = set(modified.namelist())
+              with zipfile.ZipFile('build/apk/merged.apk', 'w') as out:
+                  for entry in modified.infolist():
+                      if entry.filename == 'assets/NOTICES.txt' and entry.filename in original.namelist():
+                          continue
+                      out.writestr(entry, modified.read(entry))
+                  for entry in original.infolist():
+                      n = entry.filename
+                      if n == 'assets/NOTICES.txt' or (n not in names and n.startswith(('assets/', 'lib/arm64-v8a/'))):
+                          out.writestr(entry, original.read(entry))
+          with zipfile.ZipFile('build/apk/merged.apk') as z:
+              for n in ['lib/arm64-v8a/libikernel.so','lib/arm64-v8a/libgpuhost.so','assets/gpu/reims-graphics.bundle/reims-graphics','assets/audio/iDroidAudio.driver/iDroidAudio','lib/arm64-v8a/libfwprep.so']:
+                  assert n in z.namelist(), n
+          PY
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/zipalign" -P 16 -f 4 build/apk/merged.apk build/apk/final-aligned.apk
+          "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android --out build/apk/idroid.apk build/apk/final-aligned.apk
+          "$BT/apksigner" verify --verbose build/apk/idroid.apk
+          "$BT/aapt2" dump badging build/apk/idroid.apk | head -n 1
       - uses: actions/upload-artifact@v7
         with:
           name: iDroid-v0.5-WiFi-Test
