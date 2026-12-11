@@ -17,6 +17,7 @@ jobs:
         run: |
           unzip -o iDroid-WiFi-Test-source.zip -d source
           chmod +x source/scripts/*.sh
+      - uses: android-actions/setup-android@v3
       - name: Toolchains
         run: |
           sdkmanager "ndk;29.0.14206865" "platforms;android-36"
